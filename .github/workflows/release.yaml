@@ -9,7 +9,64 @@ permissions:
 
 jobs:
   build-linux:
-    runs-on: ubuntu-latest
+    name: Build Linux (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            artifact_name: linux-x86_64
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            artifact_name: linux-aarch64
+    env:
+      CC: clang
+      CXX: clang++
+      CC_x86_64_unknown_linux_musl: musl-gcc
+      CC_aarch64_unknown_linux_musl: musl-gcc
     steps:
       - uses: actions/checkout@v4
-      - run: echo "Building Linux"
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+      - name: Install dependencies
+        run: ./script/prepare-ci release
+      - name: Build Linux tarball
+        run: ./script/bundle-linux --tarball
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: target/release/gram-linux-${{ matrix.arch }}.tar.gz
+      - name: Upload remote server
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}-remote
+          path: target/gram-remote-server-linux-${{ matrix.arch }}.gz
+
+  build-windows:
+    name: Build Windows
+    runs-on: windows-latest
+    env:
+      GRAM_WORKSPACE: ${{ github.workspace }}
+      RELEASE_VERSION: dev
+      GRAM_RELEASE_CHANNEL: dev
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fix Long Paths
+        run: git config --global core.longpaths true
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+      - name: Build Windows
+        run: script/bundle-windows.ps1 -Architecture x86_64
+        shell: pwsh
+      - name: Upload Gram
+        uses: actions/upload-artifact@v4
+        with:
+          name: Gram-windows-x64
+          path: target/Gram-x86_64.exe
+      - name: Upload remote-server
+        uses: actions/upload-artifact@v4
+        with:
+          name: gram-remote-server-windows-x64
+          path: target/gram-remote-server-windows-x86_64.zip

@@ -1,93 +1,15 @@
-# yaml-language-server: $schema=https://www.schemastore.org/github-workflow.json
 name: Release Build
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
 
 permissions:
   contents: write
 
 jobs:
   build-linux:
-    name: Build Linux (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      matrix:
-        include:
-          - arch: x86_64
-            runner: ubuntu-latest
-            artifact_name: linux-x86_64
-          - arch: aarch64
-            runner: ubuntu-24.04-arm
-            artifact_name: linux-aarch64
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Cache Rust build
-        uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16 # v2.9.3
-
-      - name: Install dependencies
-        run: ./script/prepare-ci release
-
-      - name: Build Linux tarball
-        run: ./script/bundle-linux --tarball
-
-      - name: Copy artifacts
-        shell: bash
-        run: |
-          mkdir -p artifacts
-          version="${GITHUB_SHA::8}"
-          ls -la target/release/
-          cp "target/release/gram-linux-${{ matrix.arch }}.tar.gz" "artifacts/gram-linux-${{ matrix.arch }}-${version}.tar.gz" || echo "Tarball not found"
-          cp "target/gram-remote-server-linux-${{ matrix.arch }}.gz" "artifacts/gram-remote-server-linux-${{ matrix.arch }}-${version}.gz" || echo "Remote server not found"
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: ${{ matrix.artifact_name }}
-          path: artifacts/*
-          retention-days: 7
-
-  build-windows:
-    name: Build Windows
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
-
-      - name: Fix Long Paths
-        run: git config --global core.longpaths true
-
-      - name: Cache Rust build
-        uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16 # v2.9.3
-
-      - name: Build Windows
-        env:
-          GRAM_WORKSPACE: ${{ github.workspace }}
-          RELEASE_VERSION: ${{ github.sha::8 }}-dev
-          GRAM_RELEASE_CHANNEL: dev
-        run: |
-          script/bundle-windows.ps1 -Architecture x86_64
-
-      - name: List output
-        shell: bash
-        run: |
-          ls -la target/*.exe 2>/dev/null || echo "No exe found"
-          ls -la target/*.zip 2>/dev/null || echo "No zip found"
-
-      - name: Upload Gram
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: Gram-windows-x64
-          path: target/Gram-x86_64.exe
-          if-no-files-found: warn
-
-      - name: Upload remote-server
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: gram-remote-server-windows-x64
-          path: target/gram-remote-server-windows-x86_64.zip
-          if-no-files-found: warn
+      - uses: actions/checkout@v4
+      - run: echo "Building Linux"

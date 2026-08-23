@@ -1,6 +1,5 @@
 use crate::askpass_modal::AskPassModal;
 use crate::commit_modal::CommitModal;
-use crate::commit_view::CommitView;
 use crate::commit_tooltip::CommitTooltip;
 use crate::project_diff::{self, Diff, ProjectDiff};
 use crate::remote_output::{self, RemoteAction, SuccessMessage};
@@ -54,7 +53,6 @@ use std::future::Future;
 use std::ops::Range;
 use std::path::Path;
 use std::{sync::Arc, time::Duration, usize};
-use std::rc::Rc;
 use strum::{IntoEnumIterator, VariantNames};
 use time::OffsetDateTime;
 use ui::{
@@ -100,13 +98,6 @@ actions!(
         ExpandSelectedEntry,
         /// Collapses the selected entry to hide its children.
         CollapseSelectedEntry,
-    ]
-);
-actions!(
-    git_panel,
-    [
-        /// Activates the History tab.
-        ActivateHistoryTab,
     ]
 );
 
@@ -237,19 +228,6 @@ enum Section {
     Conflict,
     Tracked,
     New,
-}
-
-#[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
-enum GitPanelTab {
-    Changes,
-    History,
-}
-
-#[derive(Debug, PartialEq, Eq, Clone)]
-enum CommitHistoryState {
-    Loading,
-    Loaded(Rc<Vec<git::repository::CommitHistoryEntry>>),
-    Error(SharedString),
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -789,10 +767,6 @@ impl GitPanel {
                 bulk_staging: None,
                 stash_entries: Default::default(),
                 _settings_subscription,
-                active_tab: GitPanelTab::Changes,
-                commit_history: CommitHistoryState::Loading,
-                commit_history_scroll: UniformListScrollHandle::new(),
-                focused_history_entry: None,
             };
 
             this.schedule_update(window, cx);
@@ -1231,7 +1205,6 @@ impl GitPanel {
         };
 
         let git_store = self.project.read(cx).git_store().clone();
-        let workspace = self.workspace.clone();
 
         cx.spawn(move |this, mut cx| async move {
             let result = git_store.read(&cx).commit_history(None).await;
@@ -1252,31 +1225,14 @@ impl GitPanel {
         .detach();
     }
 
-    fn open_selected_history_commit(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(index) = self.focused_history_entry else {
+    fn activate_history_tab(&mut self, _: &ActivateHistoryTab, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_tab == GitPanelTab::History {
             return;
-        };
-        let CommitHistoryState::Loaded(entries) = &self.commit_history else {
-            return;
-        };
-        
-        let Some(entry) = entries.get(index) else {
-            return;
-        };
-        
-        let Some(active_repo) = self.active_repository.as_ref() else {
-            return;
-        };
-        
-        CommitView::open(
-            entry.sha.clone().to_string(),
-            active_repo.downgrade(),
-            self.workspace.clone(),
-            None,
-            None,
-            window,
-            cx,
-        );
+        }
+        self.active_tab = GitPanelTab::History;
+        self.focus_handle.focus(window, cx);
+        self.load_commit_history(cx);
+        cx.notify();
     }
 
     fn select_next_history_entry(&mut self, cx: &mut Context<Self>) {
@@ -1303,6 +1259,71 @@ impl GitPanel {
         self.focused_history_entry = Some(self.focused_history_entry.map_or(0, |i| i.saturating_sub(1)));
         self.commit_history_scroll.scroll_to_item(self.focused_history_entry.unwrap(), gpui::ScrollStrategy::Top);
         cx.notify();
+    }
+
+    fn render_history_tab(&self) -> impl IntoElement {
+        v_flex()
+            .size_full()
+            .overflow_hidden()
+            .when(matches!(self.commit_history, CommitHistoryState::Loading), |this| {
+                this.child(
+                    h_flex()
+                        .flex_1()
+                        .justify_center()
+                        .child(Label::new("Loading Commit History...").color(Color::Muted)),
+                )
+            })
+            .when(matches!(self.commit_history, CommitHistoryState::Error(_)), |this| {
+                this.child(
+                    h_flex()
+                        .flex_1()
+                        .justify_center()
+                        .child(Label::new("Failed to load commit history").color(Color::Red)),
+                )
+            })
+            .when(matches!(self.commit_history, CommitHistoryState::Loaded(ref entries) if entries.is_empty()), |this| {
+                this.child(
+                    h_flex()
+                        .flex_1()
+                        .justify_center()
+                        .child(Label::new("No commits yet").color(Color::Muted)),
+                )
+            })
+            .when(
+                matches!(&self.commit_history, CommitHistoryState::Loaded(entries) if !entries.is_empty()),
+                |this| {
+                    this.child(
+                        uniform_list(self.commit_history_scroll, "history-list")
+                            .item_size(px(40.))
+                            .render_item(move |index, _cx| {
+                                let entry = &entries[index];
+                                h_flex()
+                                    .p_2()
+                                    .gap_2()
+                                    .hover(|s| s.bg(_cx.theme().colors().element_hover))
+                                    .cursor_pointer()
+                                    .child(
+                                        div()
+                                            .font_size(px(12.))
+                                            .text_color(Color::Muted)
+                                            .w(px(50.))
+                                            .truncate()
+                                            .child(entry.sha.chars().take(8).collect::<String>()),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .overflow_hidden()
+                                            .truncate()
+                                            .child(
+                                                Label::new(entry.subject.clone()).size(LabelSize::Small)
+                                            ),
+                                    )
+                                    .into_any_element()
+                            }),
+                    )
+                },
+            )
     }
 
 
@@ -3790,71 +3811,6 @@ impl GitPanel {
             )
     }
 
-    fn render_history_tab(&self) -> impl IntoElement {
-        v_flex()
-            .size_full()
-            .overflow_hidden()
-            .when(matches!(self.commit_history, CommitHistoryState::Loading), |this| {
-                this.child(
-                    h_flex()
-                        .flex_1()
-                        .justify_center()
-                        .child(Label::new("Loading Commit History...").color(Color::Muted)),
-                )
-            })
-            .when(matches!(self.commit_history, CommitHistoryState::Error(_)), |this| {
-                this.child(
-                    h_flex()
-                        .flex_1()
-                        .justify_center()
-                        .child(Label::new("Failed to load commit history").color(Color::Red)),
-                )
-            })
-            .when(matches!(self.commit_history, CommitHistoryState::Loaded(ref entries) if entries.is_empty()), |this| {
-                this.child(
-                    h_flex()
-                        .flex_1()
-                        .justify_center()
-                        .child(Label::new("No commits yet").color(Color::Muted)),
-                )
-            })
-            .when(
-                matches!(&self.commit_history, CommitHistoryState::Loaded(entries) if !entries.is_empty()),
-                |this| {
-                    this.child(
-                        uniform_list(self.commit_history_scroll, "history-list")
-                            .item_size(px(40.))
-                            .render_item(move |index, _cx| {
-                                let entry = &entries[index];
-                                h_flex()
-                                    .p_2()
-                                    .gap_2()
-                                    .hover(|s| s.bg(_cx.theme().colors().element_hover))
-                                    .cursor_pointer()
-                                    .child(
-                                        div()
-                                            .font_size(px(12.))
-                                            .text_color(Color::Muted)
-                                            .w(px(50.))
-                                            .truncate()
-                                            .child(entry.sha.chars().take(8).collect::<String>()),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .overflow_hidden()
-                                            .truncate()
-                                            .child(
-                                                Label::new(entry.subject.clone()).size(LabelSize::Small)
-                                            ),
-                                    )
-                                    .into_any_element()
-                            }),
-                    )
-                },
-            )
-    }
-
     fn render_previous_commit(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let active_repository = self.active_repository.as_ref()?;
         let branch = active_repository.read(cx).branch.as_ref()?;
@@ -4798,9 +4754,6 @@ impl Render for GitPanel {
             .on_action(cx.listener(Self::expand_commit_editor))
             .on_action(cx.listener(Self::toggle_sort_by_path))
             .on_action(cx.listener(Self::toggle_tree_view))
-            .on_action(cx.listener(Self::activate_history_tab))
-            .on_action(cx.listener(Self::select_next_history_entry))
-            .on_action(cx.listener(Self::select_previous_history_entry))
             .size_full()
             .overflow_hidden()
             .bg(cx.theme().colors().panel_background)
@@ -4808,18 +4761,13 @@ impl Render for GitPanel {
                 v_flex()
                     .size_full()
                     .when(!self.commit_editor_expanded, |this| {
-                        match self.active_tab {
-                            GitPanelTab::Changes => {
-                                this.children(self.render_panel_header(window, cx)).map(|this| {
-                                    if has_entries {
-                                        this.child(self.render_entries(has_write_access, window, cx))
-                                    } else {
-                                        this.child(self.render_empty_state(cx).into_any_element())
-                                    }
-                                })
+                        this.children(self.render_panel_header(window, cx)).map(|this| {
+                            if has_entries {
+                                this.child(self.render_entries(has_write_access, window, cx))
+                            } else {
+                                this.child(self.render_empty_state(cx).into_any_element())
                             }
-                            GitPanelTab::History => this.child(self.render_history_tab()),
-                        }
+                        })
                     })
                     .children(self.render_footer(window, cx))
                     .when(self.amend_pending, |this| this.child(self.render_pending_amend(cx)))

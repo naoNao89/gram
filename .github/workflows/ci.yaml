@@ -64,7 +64,7 @@ jobs:
   build-linux:
     name: Build Linux (${{ matrix.arch }})
     if:
-      github.ref_type == 'tag' || startsWith(github.ref, 'refs/heads/test/') || startsWith(github.ref,
+      github.ref_type == 'tag' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/test/') || startsWith(github.ref,
       'refs/heads/test-gh/')
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -122,7 +122,7 @@ jobs:
   build-windows:
     name: Build Windows
     if:
-      github.ref_type == 'tag' || startsWith(github.ref, 'refs/heads/test/') || startsWith(github.ref,
+      github.ref_type == 'tag' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/test/') || startsWith(github.ref,
       'refs/heads/test-gh/')
     runs-on: ${{ matrix.os }}
     strategy:

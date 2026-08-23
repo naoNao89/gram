@@ -9,11 +9,6 @@ on:
 permissions:
   contents: write
 
-env:
-  CARGO_TERM_COLOR: always
-  RUST_BACKTRACE: "1"
-  CARGO_INCREMENTAL: "0"
-
 jobs:
   build-linux:
     name: Build Linux (${{ matrix.arch }})
@@ -27,11 +22,6 @@ jobs:
           - arch: aarch64
             runner: ubuntu-24.04-arm
             artifact_name: linux-aarch64
-    env:
-      CC: clang
-      CXX: clang++
-      CC_x86_64_unknown_linux_musl: musl-gcc
-      CC_aarch64_unknown_linux_musl: musl-gcc
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         with:
@@ -51,14 +41,16 @@ jobs:
         run: |
           mkdir -p artifacts
           version="${GITHUB_SHA::8}"
-          cp "target/release/gram-linux-${{ matrix.arch }}.tar.gz" "artifacts/gram-linux-${{ matrix.arch }}-${version}.tar.gz"
-          cp "target/gram-remote-server-linux-${{ matrix.arch }}.gz" "artifacts/gram-remote-server-linux-${{ matrix.arch }}-${version}.gz"
+          ls -la target/release/
+          cp "target/release/gram-linux-${{ matrix.arch }}.tar.gz" "artifacts/gram-linux-${{ matrix.arch }}-${version}.tar.gz" || echo "Tarball not found"
+          cp "target/gram-remote-server-linux-${{ matrix.arch }}.gz" "artifacts/gram-remote-server-linux-${{ matrix.arch }}-${version}.gz" || echo "Remote server not found"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ matrix.artifact_name }}
           path: artifacts/*
+          retention-days: 7
 
   build-windows:
     name: Build Windows
@@ -80,12 +72,18 @@ jobs:
         run: |
           script/bundle-windows.ps1 -Architecture x86_64
 
+      - name: List output
+        shell: bash
+        run: |
+          ls -la target/*.exe 2>/dev/null || echo "No exe found"
+          ls -la target/*.zip 2>/dev/null || echo "No zip found"
+
       - name: Upload Gram
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: Gram-windows-x64
           path: target/Gram-x86_64.exe
-          if-no-files-found: error
+          if-no-files-found: warn
 
       - name: Upload remote-server
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

@@ -8,18 +8,14 @@ permissions:
   contents: write
 
 jobs:
-  build-linux:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install dependencies
-        run: ./script/prepare-ci release
       - name: Build
-        run: |
-          ./script/bundle-linux --tarball
-          ls -la target/release/
+        run: cargo build --release --package gram
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
-          name: linux-build
-          path: target/release/gram-linux-x86_64.tar.gz
+          name: gram-binary
+          path: target/release/gram
